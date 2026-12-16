@@ -18,19 +18,20 @@ import struct
 
 MAX_BYTES = 1_048_576  # 1 MiB gate
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+IEND_CHUNK = b"\x00\x00\x00\x00IEND\xaeB`\x82"  # length, type, CRC
 
 
 def validate(path: str) -> None:
     """Refuse anything the sealed gate would: not a whole PNG, the
-    wrong size, or over 1 MiB. A whole PNG ends with an IEND chunk,
-    so a truncated copy is caught here rather than at grading."""
+    wrong size, or over 1 MiB. A whole PNG ends with the exact IEND
+    chunk, so a truncated copy is caught here rather than at grading."""
     size = os.path.getsize(path)
     if not 0 < size <= MAX_BYTES:
         raise SystemExit(f"entry.png is {size} bytes, outside 1..{MAX_BYTES}")
     with open(path, "rb") as f:
         header = f.read(24)
-        f.seek(max(0, size - 12))
-        tail = f.read(12)
+        f.seek(max(0, size - len(IEND_CHUNK)))
+        tail = f.read(len(IEND_CHUNK))
     if len(header) < 24 or not header.startswith(PNG_SIGNATURE):
         raise SystemExit("entry.png is not a PNG")
     if header[12:16] != b"IHDR":
@@ -38,7 +39,7 @@ def validate(path: str) -> None:
     width, height = struct.unpack(">II", header[16:24])
     if (width, height) != (1024, 1024):
         raise SystemExit(f"entry.png is {width}x{height}, expected 1024x1024")
-    if b"IEND" not in tail:
+    if tail != IEND_CHUNK:
         raise SystemExit("entry.png is truncated: no IEND chunk at the end")
 
 
@@ -51,8 +52,13 @@ def main() -> None:
     destination = os.path.join(out_dir, "entry.png")
     if os.path.abspath(destination) != os.path.abspath(source):
         staging = destination + ".tmp"
-        shutil.copyfile(source, staging)
-        validate(staging)
+        try:
+            shutil.copyfile(source, staging)
+            validate(staging)
+        except BaseException:
+            if os.path.exists(staging):
+                os.remove(staging)
+            raise
         os.replace(staging, destination)
     validate(destination)
 
